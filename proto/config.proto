@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package conflow.config.v1;
+
+option go_package = "github.com/conflow/sdk-go/sdk/confproto;conflow";
+
+import "google/protobuf/timestamp.proto";
+
+// 配置订阅服务
+service ConfigService {
+  // 双向流订阅
+  rpc Subscribe(stream SubscribeRequest) returns (stream ConfigPush);
+
+  // 配置确认
+  rpc Ack(ConfigAck) returns (ConfigAckResponse);
+
+  // 心跳
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}
+
+// 订阅请求
+message SubscribeRequest {
+  // 设备标识
+  string device_id = 1;
+
+  // 订阅信息
+  string namespace = 2;
+  string group = 3;
+  repeated string data_ids = 4;
+
+  // 设备标签
+  map<string, string> labels = 5;
+
+  // 客户端信息
+  string client_version = 10;
+  string hostname = 11;
+
+  // 订阅选项
+  bool subscribe_all = 20;  // 订阅所有配置
+  bool enable_history = 21; // 推送历史配置
+}
+
+// 配置推送
+message ConfigPush {
+  // 配置标识
+  string namespace = 1;
+  string group = 2;
+  string data_id = 3;
+
+  // 配置内容
+  string content = 4;
+  string content_type = 5;
+
+  // 版本信息
+  int64 version = 6;
+  string md5 = 7;
+
+  // 变更类型
+  ChangeType change_type = 8;
+
+  // 时间戳
+  int64 timestamp = 9;
+  google.protobuf.Timestamp created_at = 10;
+
+  // 标签
+  repeated string tags = 11;
+
+  // 扩展元数据
+  map<string, string> metadata = 20;
+}
+
+// 变更类型
+enum ChangeType {
+  CHANGE_UNKNOWN = 0;
+  CHANGE_CREATE = 1;  // 新建配置
+  CHANGE_UPDATE = 2;  // 更新配置
+  CHANGE_DELETE = 3;  // 删除配置
+}
+
+// 配置确认
+message ConfigAck {
+  // 设备标识
+  string device_id = 1;
+
+  // 配置标识
+  string namespace = 2;
+  string group = 3;
+  string data_id = 4;
+
+  // 版本信息
+  int64 version = 5;
+  string md5 = 6;
+
+  // 结果
+  bool success = 7;
+  string error = 8;
+
+  // 扩展信息
+  map<string, string> metadata = 20;
+}
+
+// 配置确认响应
+message ConfigAckResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// 心跳请求
+message HeartbeatRequest {
+  string device_id = 1;
+  int64 timestamp = 2;
+}
+
+// 心跳响应
+message HeartbeatResponse {
+  int64 timestamp = 1;
+  int32 interval = 2;  // 建议心跳间隔（秒）
+}
