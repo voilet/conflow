@@ -8,12 +8,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/conflow/sdk-go/sdk"
+	"github.com/voilet/conflow/sdk"
 )
 
 // ConfigListener 配置监听器实现
 type MyConfigListener struct {
 	AppName string
+	Client  sdk.Client
 }
 
 func (l *MyConfigListener) OnConfigChange(event *sdk.ConfigChangeEvent) {
@@ -27,25 +28,54 @@ func (l *MyConfigListener) OnConfigChange(event *sdk.ConfigChangeEvent) {
 	switch event.Type {
 	case sdk.ChangeCreate:
 		log.Println("  Action:    New config created")
+		l.reloadConfig(event)
 	case sdk.ChangeUpdate:
 		log.Println("  Action:    Config updated")
 		// 重新加载应用配置
-		l.reloadConfig(event.DataID, event.Content)
+		l.reloadConfig(event)
 	case sdk.ChangeDelete:
 		log.Println("  Action:    Config deleted")
 	}
 }
 
-func (l *MyConfigListener) reloadConfig(dataID, content string) {
-	log.Printf("Reloading config: %s", dataID)
-	// 这里添加实际的重载配置逻辑
+func (l *MyConfigListener) reloadConfig(event *sdk.ConfigChangeEvent) {
+	log.Printf("Reloading config: %s", event.DataID)
+
+	// 使用 viper 动态加载配置
+	loader := l.Client.GetConfigLoader()
+	if loader == nil {
+		log.Println("  Warning: Config loader not available")
+		return
+	}
+
+	// 方式1: 直接获取配置值
+	if event.DataID == "app.yaml" {
+		port, err := loader.GetInt(event.Namespace, event.Group, event.DataID, "server.port")
+		if err == nil {
+			log.Printf("  Server port updated to: %d", port)
+		}
+
+		debug, err := loader.GetBool(event.Namespace, event.Group, event.DataID, "debug")
+		if err == nil {
+			log.Printf("  Debug mode: %v", debug)
+		}
+	}
+
+	// 方式2: 解析到结构体
+	if event.DataID == "app.yaml" {
+		var appConfig AppConfig
+		if err := loader.Unmarshal(event.Namespace, event.Group, event.DataID, &appConfig); err == nil {
+			log.Printf("  Config loaded: Port=%d, Database=%s, Debug=%v",
+				appConfig.ServerPort, appConfig.Database, appConfig.Debug)
+		}
+	}
 }
 
 // 配置结构（示例）
 type AppConfig struct {
-	ServerPort int    `json:"server_port"`
-	Database   string `json:"database"`
-	Debug      bool   `json:"debug"`
+	ServerPort int    `mapstructure:"server_port" yaml:"server_port" json:"server_port"`
+	Database   string `mapstructure:"database" yaml:"database" json:"database"`
+	Debug      bool   `mapstructure:"debug" yaml:"debug" json:"debug"`
 }
 
 func main() {
@@ -78,7 +108,10 @@ func main() {
 	log.Println("Connected!")
 
 	// 注册配置监听器
-	listener := &MyConfigListener{AppName: "MyApp"}
+	listener := &MyConfigListener{
+		AppName: "MyApp",
+		Client:  client,
+	}
 	if err := client.Listen(listener); err != nil {
 		log.Printf("Warning: Failed to register listener: %v", err)
 	}
@@ -93,7 +126,7 @@ func main() {
 		OnChange: func(event *sdk.ConfigChangeEvent) {
 			log.Printf("[OnChange] Config changed: %s", event.DataID)
 			if event.Type == sdk.ChangeUpdate {
-				listener.reloadConfig(event.DataID, event.Content)
+				listener.reloadConfig(event)
 			}
 		},
 		EnableCache: true,
@@ -114,6 +147,27 @@ func main() {
 		log.Printf("Found %d config(s)", len(configs))
 		for _, cfg := range configs {
 			log.Printf("  - %s/%s: version=%d", cfg.Namespace, cfg.DataID, cfg.Version)
+		}
+	}
+
+	// 演示如何使用配置加载器读取配置值
+	loader := client.GetConfigLoader()
+	if loader != nil {
+		log.Println("\n=== 使用 viper 读取配置值 ===")
+
+		// 尝试读取配置值（如果配置已加载）
+		if port, err := loader.GetInt("production", "app-group", "app.yaml", "server.port"); err == nil {
+			log.Printf("Server port: %d", port)
+		} else {
+			log.Printf("Config not loaded yet: %v", err)
+		}
+
+		// 解析配置到结构体
+		var appConfig AppConfig
+		if err := loader.Unmarshal("production", "app-group", "app.yaml", &appConfig); err == nil {
+			log.Printf("App config: %+v", appConfig)
+		} else {
+			log.Printf("Config not loaded yet: %v", err)
 		}
 	}
 
@@ -138,5 +192,6 @@ func runApplication() {
 	for range ticker.C {
 		// 定期任务
 		log.Println("Application running...")
+		// 这里可以定期读取配置值，配置会自动热更新
 	}
 }

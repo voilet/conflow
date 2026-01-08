@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	confproto "github.com/conflow/sdk-go/sdk/confproto"
+	confproto "github.com/voilet/conflow/sdk/confproto"
 )
 
 // ClientConfig 客户端配置
@@ -104,6 +104,11 @@ type Client interface {
 
 	// 状态
 	GetStats() *ClientStats
+
+	// 配置加载（使用 viper）
+	GetConfigLoader() *ConfigLoader
+	GetConfigValue(namespace, group, dataID, key string) (interface{}, error)
+	ReloadConfig(namespace, group, dataID string) error
 }
 
 // client 客户端实现
@@ -114,6 +119,7 @@ type client struct {
 	cache   *cacheManager
 	reconn  *reconnectManager
 	stats   *clientStats
+	loader  *ConfigLoader // 配置加载器
 
 	mu     sync.RWMutex
 	ctx    context.Context
@@ -137,6 +143,12 @@ func NewClient(config *ClientConfig) (Client, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 
+	// 创建配置加载器（如果启用了文件保存）
+	var loader *ConfigLoader
+	if config.EnableFileSave && config.FileDir != "" {
+		loader = NewConfigLoader(config.FileDir)
+	}
+
 	c := &client{
 		config: config,
 		ctx:    ctx,
@@ -145,6 +157,7 @@ func NewClient(config *ClientConfig) (Client, error) {
 		cache:   newCacheManager(config),
 		reconn: newReconnectManager(config),
 		stats:  newClientStats(),
+		loader: loader,
 	}
 
 	return c, nil
@@ -274,6 +287,31 @@ func (c *client) GetStats() *ClientStats {
 	}
 }
 
+// GetConfigLoader 获取配置加载器
+func (c *client) GetConfigLoader() *ConfigLoader {
+	return c.loader
+}
+
+// GetConfigValue 获取配置值
+func (c *client) GetConfigValue(namespace, group, dataID, key string) (interface{}, error) {
+	if c.loader == nil {
+		return nil, fmt.Errorf("config loader not initialized")
+	}
+	v, err := c.loader.GetViper(namespace, group, dataID)
+	if err != nil {
+		return nil, err
+	}
+	return v.Get(key), nil
+}
+
+// ReloadConfig 重新加载配置
+func (c *client) ReloadConfig(namespace, group, dataID string) error {
+	if c.loader == nil {
+		return fmt.Errorf("config loader not initialized")
+	}
+	return c.loader.ReloadConfig(namespace, group, dataID)
+}
+
 // receiveLoop 接收循环
 func (c *client) receiveLoop() {
 	for {
@@ -341,10 +379,19 @@ func (c *client) handleConfigPush(push *confproto.ConfigPush) {
 		c.config.Logger.Errorf("Failed to send ack: %v", err)
 	}
 
-	// 保存文件
+	// 保存文件并动态加载配置
 	if c.config.EnableFileSave {
 		if err := c.saveConfigToFile(event); err != nil {
 			c.config.Logger.Errorf("Failed to save config to file: %v", err)
+		} else {
+			// 使用配置加载器动态加载配置
+			if c.loader != nil {
+				if err := c.loader.LoadConfig(event); err != nil {
+					c.config.Logger.Errorf("Failed to load config: %v", err)
+				} else {
+					c.config.Logger.Infof("Config loaded dynamically: %s/%s/%s", event.Namespace, event.Group, event.DataID)
+				}
+			}
 		}
 	}
 }

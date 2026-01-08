@@ -5,6 +5,7 @@
 *.so
 *.dylib
 simple
+main
 
 # Test binary
 *.test

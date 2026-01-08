@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/connectivity"
 
-	confproto "github.com/conflow/sdk-go/sdk/confproto"
+	confproto "github.com/voilet/conflow/sdk/confproto"
 )
 
 // grpcConn gRPC 连接包装
